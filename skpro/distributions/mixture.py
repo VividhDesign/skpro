@@ -136,14 +136,29 @@ class Mixture(BaseMetaObject, BaseDistribution):
         mixture_mean = self._average("mean")
 
         means = [d.mean() for _, d in self._distributions]
-        mean_var = [(m - mixture_mean) ** 2 for m in means]
 
         if self.ndim > 0:
+            ref_idx = mixture_mean.index
+            ref_cols = mixture_mean.columns
+            mean_arr = mixture_mean.to_numpy()
+            mean_var = [
+                pd.DataFrame(
+                    (self._align_df(m, ref_idx, ref_cols) - mean_arr) ** 2,
+                    index=ref_idx,
+                    columns=ref_cols,
+                )
+                for m in means
+            ]
             var_mean_var = self._average_df(mean_var, weights=weights)
+            return pd.DataFrame(
+                var_mean.to_numpy() + var_mean_var.to_numpy(),
+                index=ref_idx,
+                columns=ref_cols,
+            )
         else:
+            mean_var = [(m - mixture_mean) ** 2 for m in means]
             var_mean_var = np.average(mean_var, weights=weights)
-
-        return var_mean + var_mean_var
+            return var_mean + var_mean_var
 
     def _average(self, method, x=None, weights=None):
         """Average a method over the mixture components."""
@@ -162,6 +177,13 @@ class Mixture(BaseMetaObject, BaseDistribution):
         else:
             return np.average(vals, weights=weights)
 
+    @staticmethod
+    def _align_df(df, index, columns):
+        """Return ``df`` values aligned to ``index`` and ``columns``."""
+        if df.index.equals(index) and df.columns.equals(columns):
+            return df.to_numpy()
+        return df.reindex(index=index, columns=columns).to_numpy()
+
     def _average_df(self, df_list, weights=None):
         """Average a list of `pd.DataFrame` objects, with weights."""
         if weights is None and hasattr(self, "_weights"):
@@ -169,11 +191,11 @@ class Mixture(BaseMetaObject, BaseDistribution):
         elif weights is None:
             weights = np.ones(len(df_list)) / len(df_list)
 
-        n_df = len(df_list)
-        df_weighted = [df * w for df, w in zip(df_list, weights)]
-        df_concat = pd.concat(df_weighted, axis=1, keys=range(n_df))
-        df_res = df_concat.T.groupby(level=-1).sum().T
-        return df_res
+        ref_idx = df_list[0].index
+        ref_cols = df_list[0].columns
+        arrays = [self._align_df(df, ref_idx, ref_cols) for df in df_list]
+        res = sum(arr * w for arr, w in zip(arrays, weights))
+        return pd.DataFrame(res, index=ref_idx, columns=ref_cols)
 
     def _pdf(self, x):
         """Probability density function."""
